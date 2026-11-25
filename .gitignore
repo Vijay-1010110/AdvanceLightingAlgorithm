@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.vite/
+cpp_opengl/build/
+*.exe
+*.obj
+*.lib
+*.pdb
+*.ilk
+.DS_Store
+Thumbs.db

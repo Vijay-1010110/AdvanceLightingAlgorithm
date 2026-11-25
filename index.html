@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Priority-Pinned World-Space Bounce-Tree Lighting Prototype</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div class="viewport-stage">
+        <div id="viewport"></div>
+
+        <!-- Top-left status bar -->
+        <header class="hud-top">
+          <div class="title-chip">
+            <span class="dot-live"></span>
+            <div>
+              <h1>Priority-Pinned Bounce-Tree GI</h1>
+              <p class="subtitle">
+                World-Space Surfel Hierarchy · <span id="surfel-count">0</span> surfels · WebGL2
+              </p>
+            </div>
+          </div>
+          <div class="event-pill" id="last-event-pill">
+            <span class="event-label">Last Trigger:</span>
+            <span class="event-value" id="last-event-text">Initial Load (+1 Stage 0, +1 Stage 1)</span>
+          </div>
+        </header>
+
+        <!-- Bottom-left legend + surfel inspector -->
+        <aside class="hud-bottom-left">
+          <div class="glass-card legend-card" id="legend-card">
+            <div class="card-header">
+              <span id="legend-title">Final Combined Shading</span>
+            </div>
+            <div id="legend-body" class="legend-body"></div>
+          </div>
+
+          <div class="glass-card inspector-card" id="inspector-card">
+            <div class="card-header">
+              <span>Surfel Cache Inspector</span>
+              <span class="hint">Click any surface</span>
+            </div>
+            <div id="inspector-body" class="inspector-body">
+              <p class="muted">Click any triangle in the Cornell Box to inspect its pinned <code>SurfaceLightCache[i]</code> node.</p>
+            </div>
+          </div>
+        </aside>
+
+        <button id="btn-show-panel" class="btn-show-panel hidden">Show Console</button>
+      </div>
+
+      <!-- Right control & telemetry panel -->
+      <aside class="control-panel" id="control-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Bounce-Tree Console</h2>
+            <span class="panel-sub">Stage 0 -> Stage 1 -> Stage 2</span>
+          </div>
+          <div class="header-actions">
+            <button id="btn-reset" class="btn-ghost" title="Reset defaults">Reset</button>
+            <button id="btn-collapse" class="btn-ghost" title="Collapse panel">Hide</button>
+          </div>
+        </div>
+
+        <div class="panel-scroll">
+          <!-- Live Counters -->
+          <section class="panel-section">
+            <div class="section-title">Live Pipeline Counters</div>
+            <div class="telemetry-grid">
+              <div class="stat-box">
+                <div class="stat-label">Stage 0 Runs</div>
+                <div class="stat-row">
+                  <span class="stat-val" id="stat-stage0">0</span>
+                  <span class="delta-badge" id="delta-stage0">+0</span>
+                </div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Stage 1 Runs</div>
+                <div class="stat-row">
+                  <span class="stat-val" id="stat-stage1">0</span>
+                  <span class="delta-badge" id="delta-stage1">+0</span>
+                </div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Rays Pruned by Gate 1</div>
+                <div class="stat-val mono" id="stat-gate1">0</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Rays Pruned by Gate 2</div>
+                <div class="stat-val mono" id="stat-gate2">0</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Cycles Blocked (Guard)</div>
+                <div class="stat-val mono accent-violet" id="stat-cycles">0</div>
+              </div>
+              <div class="stat-box">
+                <div class="stat-label">Late Integrations</div>
+                <div class="stat-val mono accent-amber" id="stat-late">0</div>
+              </div>
+            </div>
+
+            <div class="pinned-bar-wrap">
+              <div class="pinned-bar-meta">
+                <span>Pinned Nodes by Level</span>
+                <span class="mono" id="stat-solve-ms">0.0 ms</span>
+              </div>
+              <div class="pinned-bar" id="pinned-bar">
+                <div class="seg seg-l1" id="bar-l1"></div>
+                <div class="seg seg-l2" id="bar-l2"></div>
+                <div class="seg seg-l3" id="bar-l3"></div>
+                <div class="seg seg-l4" id="bar-l4"></div>
+                <div class="seg seg-l0" id="bar-l0"></div>
+              </div>
+              <div class="pinned-counts mono" id="pinned-counts">
+                L1: 0 · L2: 0 · L3: 0 · Unlit: 0
+              </div>
+            </div>
+          </section>
+
+          <!-- View Modes -->
+          <section class="panel-section">
+            <div class="section-title">View Mode</div>
+            <div class="mode-list" id="view-mode-list">
+              <button class="mode-btn active" data-mode="0">1. Final Combined (GI + Specular)</button>
+              <button class="mode-btn" data-mode="1">2. Priority Level Color Map</button>
+              <button class="mode-btn" data-mode="2">3. Multi-Hit Merge Map</button>
+              <button class="mode-btn" data-mode="3">4. Gate 1 &amp; Cycle Pruning Heatmap</button>
+              <button class="mode-btn" data-mode="4">5. 3D Priority Tree Branches</button>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-pbr-tex" checked />
+              <span>PBR Maps (Albedo / Normal / Roughness / AO)</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-wireframe" />
+              <span>Show Surfel Triangle Grid</span>
+            </label>
+          </section>
+
+          <!-- Priority Render Step Slider -->
+          <section class="panel-section">
+            <div class="section-title">
+              <span>Render Up To Priority Level</span>
+              <span class="badge-readonly">Stage 2 Only</span>
+            </div>
+            <div class="step-buttons" id="priority-step-buttons">
+              <button class="step-btn" data-step="1">1</button>
+              <button class="step-btn" data-step="2">2</button>
+              <button class="step-btn" data-step="3">3</button>
+              <button class="step-btn active" data-step="all">All</button>
+            </div>
+            <input
+              type="range"
+              id="slider-render-step"
+              min="1"
+              max="4"
+              step="1"
+              value="4"
+            />
+          </section>
+
+          <!-- Algorithm Parameters -->
+          <section class="panel-section">
+            <div class="section-title">
+              <span>Bounce-Tree Parameters</span>
+              <span class="badge-stage1">Stage 1</span>
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Max Bounces</span>
+                <span class="mono" id="val-max-bounces">3</span>
+              </div>
+              <input type="range" id="slider-max-bounces" min="1" max="4" step="1" value="3" />
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Input Rejection Threshold (Gate 1)</span>
+                <span class="mono" id="val-gate1">0.050</span>
+              </div>
+              <input type="range" id="slider-gate1" min="0" max="0.30" step="0.005" value="0.05" />
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Outgoing Reach Threshold (Gate 2)</span>
+                <span class="mono" id="val-gate2">0.340</span>
+              </div>
+              <input type="range" id="slider-gate2" min="0.05" max="0.70" step="0.01" value="0.34" />
+            </div>
+          </section>
+
+          <!-- Object Materials & Movable Box -->
+          <section class="panel-section">
+            <div class="section-title">
+              <span>Materials &amp; Movable Box</span>
+              <span class="badge-stage0">Stage 0/1</span>
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Sphere Material</span>
+                <span class="badge-stage1">Stage 1</span>
+              </div>
+              <select id="select-sphere-mat" class="select-dark">
+                <option value="brushed-gold">Brushed Gold Metal (Glossy)</option>
+                <option value="hammered-copper">Hammered Copper (Metallic)</option>
+                <option value="carbon-weave">Carbon Fiber Weave (Satin)</option>
+                <option value="terracotta-stone">Matte Terracotta (Rough)</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Box Texture / Material</span>
+                <span class="badge-stage1">Stage 1</span>
+              </div>
+              <select id="select-box-mat" class="select-dark">
+                <option value="wooden-crate">Framed Wooden Crate</option>
+                <option value="woven-cotton">Woven Cotton Fabric</option>
+                <option value="cardboard-carton">Cardboard Carton</option>
+                <option value="carved-limestone">Carved Limestone</option>
+              </select>
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Box X</span>
+                <span class="mono" id="val-box-x">0.00</span>
+              </div>
+              <input type="range" id="slider-box-x" min="-1.00" max="1.00" step="0.02" value="0.00" />
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Box Z</span>
+                <span class="mono" id="val-box-z">0.25</span>
+              </div>
+              <input type="range" id="slider-box-z" min="-0.60" max="1.15" step="0.02" value="0.25" />
+            </div>
+          </section>
+
+          <!-- Light 1 (Warm Key) -->
+          <section class="panel-section">
+            <div class="section-title">
+              <span>Light 1 · Warm Key</span>
+              <div class="light-header-controls">
+                <button class="btn-gizmo" id="btn-gizmo-0" title="Show 3D move gizmo for Light 1">3D Move</button>
+                <input type="color" id="color-light1" value="#ffdba8" title="Light 1 Color" />
+                <span class="badge-stage1">Stage 1</span>
+              </div>
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Intensity</span>
+                <span class="mono" id="val-l1-int">22.0</span>
+              </div>
+              <input type="range" id="slider-l1-int" min="0" max="45" step="0.5" value="22" />
+            </div>
+            <div class="xyz-grid">
+              <div class="control-row">
+                <div class="control-label"><span>X</span><span class="mono" id="val-l1-x">-0.85</span></div>
+                <input type="range" id="slider-l1-x" min="-1.7" max="1.7" step="0.05" value="-0.85" />
+              </div>
+              <div class="control-row">
+                <div class="control-label"><span>Y</span><span class="mono" id="val-l1-y">3.35</span></div>
+                <input type="range" id="slider-l1-y" min="0.5" max="3.85" step="0.05" value="3.35" />
+              </div>
+              <div class="control-row">
+                <div class="control-label"><span>Z</span><span class="mono" id="val-l1-z">0.55</span></div>
+                <input type="range" id="slider-l1-z" min="-1.7" max="1.7" step="0.05" value="0.55" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Light 2 (Cool Secondary) -->
+          <section class="panel-section">
+            <div class="section-title">
+              <span>Light 2 · Cool Secondary</span>
+              <div class="light-header-controls">
+                <button class="btn-gizmo" id="btn-gizmo-1" title="Show 3D move gizmo for Light 2">3D Move</button>
+                <input type="color" id="color-light2" value="#9eccff" title="Light 2 Color" />
+                <span class="badge-stage1">Stage 1</span>
+              </div>
+            </div>
+            <div class="control-row">
+              <div class="control-label">
+                <span>Intensity</span>
+                <span class="mono" id="val-l2-int">11.0</span>
+              </div>
+              <input type="range" id="slider-l2-int" min="0" max="45" step="0.5" value="11" />
+            </div>
+            <div class="xyz-grid">
+              <div class="control-row">
+                <div class="control-label"><span>X</span><span class="mono" id="val-l2-x">0.45</span></div>
+                <input type="range" id="slider-l2-x" min="-1.7" max="1.7" step="0.05" value="0.45" />
+              </div>
+              <div class="control-row">
+                <div class="control-label"><span>Y</span><span class="mono" id="val-l2-y">2.75</span></div>
+                <input type="range" id="slider-l2-y" min="0.5" max="3.85" step="0.05" value="2.75" />
+              </div>
+              <div class="control-row">
+                <div class="control-label"><span>Z</span><span class="mono" id="val-l2-z">0.85</span></div>
+                <input type="range" id="slider-l2-z" min="-1.7" max="1.7" step="0.05" value="0.85" />
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>
